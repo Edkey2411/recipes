@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Calculatrice</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #f0f0ed;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+
+    .calculator {
+      width: 300px;
+      background: #ffffff;
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.12);
+    }
+
+    /* ── Display ── */
+    .display {
+      background: #f5f5f2;
+      padding: 1.25rem 1.25rem 1rem;
+      text-align: right;
+      min-height: 90px;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      gap: 4px;
+      border-bottom: 1px solid #e8e8e4;
+    }
+
+    .display-expr {
+      font-size: 12px;
+      color: #888;
+      min-height: 17px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      direction: rtl;
+    }
+
+    .display-val {
+      font-size: 36px;
+      font-weight: 500;
+      color: #1a1a1a;
+      letter-spacing: -1px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      direction: rtl;
+      transition: font-size 0.1s;
+    }
+
+    .display-val.sm { font-size: 24px; }
+    .display-val.xs { font-size: 18px; }
+
+    /* ── Grid ── */
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 1px;
+      background: #e8e8e4;
+    }
+
+    .key {
+      height: 62px;
+      border: none;
+      background: #ffffff;
+      color: #1a1a1a;
+      font-size: 18px;
+      font-weight: 400;
+      font-family: inherit;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.08s, transform 0.08s;
+      user-select: none;
+    }
+
+    .key:hover  { background: #f5f5f2; }
+    .key:active { background: #ebebeb; transform: scale(0.95); }
+
+    .key.fn  { color: #666; font-size: 14px; }
+    .key.ac  { color: #a32d2d; }
+    .key.op  { color: #185fa5; font-size: 22px; }
+    .key.eq  { background: #185fa5; color: #fff; font-size: 22px; }
+    .key.eq:hover  { background: #0c447c; }
+    .key.eq:active { background: #042c53; }
+    .key.wide { grid-column: span 2; justify-content: flex-start; padding-left: 1.5rem; }
+
+    .key.op.active-op {
+      background: #e6f1fb;
+      color: #185fa5;
+    }
+  </style>
+</head>
+<body>
+
+<div class="calculator">
+  <div class="display">
+    <div class="display-expr" id="expr"></div>
+    <div class="display-val"  id="val">0</div>
+  </div>
+  <div class="grid" id="grid"></div>
+</div>
+
+<script>
+  // ── Layout des touches ──────────────────────────────────────
+  const KEYS = [
+    { l: 'AC',  t: 'ac'              },
+    { l: '+/−', t: 'sign'            },
+    { l: '%',   t: 'pct'             },
+    { l: '÷',   t: 'op',   v: '/'   },
+    { l: '7',   t: 'd'               },
+    { l: '8',   t: 'd'               },
+    { l: '9',   t: 'd'               },
+    { l: '×',   t: 'op',   v: '*'   },
+    { l: '4',   t: 'd'               },
+    { l: '5',   t: 'd'               },
+    { l: '6',   t: 'd'               },
+    { l: '−',   t: 'op',   v: '-'   },
+    { l: '1',   t: 'd'               },
+    { l: '2',   t: 'd'               },
+    { l: '3',   t: 'd'               },
+    { l: '+',   t: 'op',   v: '+'   },
+    { l: '0',   t: 'd',    w: true  },
+    { l: '.',   t: 'dot'             },
+    { l: '=',   t: 'eq'              },
+  ];
+
+  const OP_LABEL = { '/': '÷', '*': '×', '+': '+', '-': '−' };
+
+  // ── Opérations ─────────────────────────────────────────────
+  function add(a, b)      { return a + b; }
+  function subtract(a, b) { return a - b; }
+  function multiply(a, b) { return a * b; }
+  function divide(a, b)   { return a / b; }
+
+  function operate(op, a, b) {
+    switch (op) {
+      case '+': return add(a, b);
+      case '-': return subtract(a, b);
+      case '*': return multiply(a, b);
+      case '/': return b === 0 ? null : divide(a, b);
+    }
+  }
+
+  // ── Formatage du résultat ───────────────────────────────────
+  function fmt(n) {
+    if (typeof n !== 'number') return n;
+    let s = parseFloat(n.toPrecision(10)).toString();
+    if (s.length > 12) s = parseFloat(n.toPrecision(7)).toString();
+    return s;
+  }
+
+  // ── État ────────────────────────────────────────────────────
+  let S = { cur: '0', prev: null, op: null, fresh: false };
+
+  // ── Rendu ───────────────────────────────────────────────────
+  const $val  = document.getElementById('val');
+  const $expr = document.getElementById('expr');
+
+  function render() {
+    $val.textContent = S.cur;
+    const l = S.cur.length;
+    $val.className = 'display-val' + (l > 9 ? ' xs' : l > 6 ? ' sm' : '');
+
+    if (S.op && S.prev !== null) {
+      $expr.textContent = fmt(S.prev) + ' ' + OP_LABEL[S.op];
+    } else {
+      $expr.textContent = '';
+    }
+
+    document.querySelectorAll('.key.op').forEach(b => {
+      const isActive = !S.fresh && S.op === b.dataset.v && S.prev !== null;
+      b.classList.toggle('active-op', isActive);
+    });
+  }
+
+  // ── Logique principale ──────────────────────────────────────
+  function input(type, value) {
+    switch (type) {
+
+      case 'ac':
+        S = { cur: '0', prev: null, op: null, fresh: false };
+        break;
+
+      case 'd':
+        if (S.fresh) {
+          S.cur = value;
+          S.fresh = false;
+        } else if (S.cur === '0') {
+          S.cur = value;
+        } else if (S.cur.length < 12) {
+          S.cur += value;
+        }
+        break;
+
+      case 'dot':
+        if (S.fresh) { S.cur = '0.'; S.fresh = false; break; }
+        if (!S.cur.includes('.')) S.cur += '.';
+        break;
+
+      case 'sign':
+        if (S.cur !== '0' && S.cur !== '¿ ÷ 0 ?') {
+          S.cur = S.cur.startsWith('-') ? S.cur.slice(1) : '-' + S.cur;
+        }
+        break;
+
+      case 'pct': {
+        const n = parseFloat(S.cur) / 100;
+        S.cur = fmt(n);
+        break;
+      }
+
+      case 'op':
+        // Évaluer si on a déjà un opérateur en cours et un second nombre saisi
+        if (S.op !== null && !S.fresh && S.prev !== null) {
+          const r = operate(S.op, S.prev, parseFloat(S.cur));
+          if (r === null) {
+            S = { cur: '¿ ÷ 0 ?', prev: null, op: null, fresh: true };
+            break;
+          }
+          S.prev = r;
+          S.cur  = fmt(r);
+        } else {
+          S.prev = parseFloat(S.cur);
+        }
+        S.op    = value;
+        S.fresh = true;
+        break;
+
+      case 'eq':
+        // Ignorer si pas d'opérateur, pas de premier nombre, ou second non saisi
+        if (S.op === null || S.prev === null || S.fresh) break;
+        {
+          const r = operate(S.op, S.prev, parseFloat(S.cur));
+          $expr.textContent =
+            fmt(S.prev) + ' ' + OP_LABEL[S.op] + ' ' + S.cur + ' =';
+
+          if (r === null) {
+            S = { cur: '¿ ÷ 0 ?', prev: null, op: null, fresh: true };
+          } else {
+            S = { cur: fmt(r), prev: null, op: null, fresh: true };
+          }
+          render();
+          return; // render déjà appelé, on sort
+        }
+    }
+
+    render();
+  }
+
+  // ── Génération des boutons ──────────────────────────────────
+  const grid = document.getElementById('grid');
+
+  KEYS.forEach(k => {
+    const btn = document.createElement('button');
+
+    let cls = 'key';
+    if (k.w)                            cls += ' wide';
+    if (k.t === 'op')                   cls += ' op';
+    if (k.t === 'eq')                   cls += ' eq';
+    if (k.t === 'ac')                   cls += ' ac';
+    if (['sign', 'pct', 'dot'].includes(k.t)) cls += ' fn';
+
+    btn.className    = cls;
+    btn.textContent  = k.l;
+    if (k.v) btn.dataset.v = k.v;
+
+    btn.addEventListener('click', () => input(k.t, k.v || k.l));
+    grid.appendChild(btn);
+  });
+
+  // ── Support clavier ─────────────────────────────────────────
+  const KBD_SIMPLE = {
+    '0': ['d', '0'], '1': ['d', '1'], '2': ['d', '2'],
+    '3': ['d', '3'], '4': ['d', '4'], '5': ['d', '5'],
+    '6': ['d', '6'], '7': ['d', '7'], '8': ['d', '8'],
+    '9': ['d', '9'], '.': ['dot', '.'],
+    '+': ['op', '+'], '-': ['op', '-'],
+    '*': ['op', '*'], '/': ['op', '/'],
+    'Enter': ['eq', '='], '=': ['eq', '='],
+    'Escape': ['ac', ''], 'Backspace': ['ac', ''],
+  };
+
+  document.addEventListener('keydown', e => {
+    if (KBD_SIMPLE[e.key]) {
+      e.preventDefault();
+      input(...KBD_SIMPLE[e.key]);
+    }
+  });
+
+  // ── Init ────────────────────────────────────────────────────
+  render();
+</script>
+</body>
+</html>
